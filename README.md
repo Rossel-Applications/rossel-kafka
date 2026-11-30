@@ -207,11 +207,27 @@ php bin/console rossel:kafka:listen --topics=public_subscription_input_v1_json_d
 
 Without `--topics`, configured topics that cannot be consumed are skipped with a warning. See [Topic roles](#topic-roles).
 
-A message that fails (consumer exception, invalid headers) is logged as an error and skipped: the listener keeps running.
+A message that fails (consumer exception, invalid headers) is logged as an error, and its offset is committed: the message is skipped and the listener keeps running. Use this for permanent failures (malformed payload, rejected by a business rule), where a retry would fail the same way.
+
+For a failure that may go away (database down, lost connection, deadlock), throw a `TransientFailureException` from the consumer, with the cause as the previous exception:
+
+```php
+use Rossel\RosselKafka\Exception\TransientFailureException;
+
+try {
+    $this->repository->save($customer);
+} catch (ConnectionException $e) {
+    throw new TransientFailureException('Database is unavailable', previous: $e);
+}
+```
+
+The listener logs it, does not commit the message, sends no log message, and stops with a non-zero exit code. After the restart, the message is read again (at-least-once delivery), so a consumer that throws `TransientFailureException` must be idempotent. Do not throw it for a permanent failure: the listener would stop on the same message at every restart.
+
+In multi-topic mode (several topics, one child process per topic), the parent process does not restart a child that stopped: the topic of that child is no longer consumed until the parent restarts. Run one `rossel:kafka:listen --topics=<topic>` process per topic if you throw `TransientFailureException`.
 
 After each message, one `EXEC_SUCCESS` or `EXEC_ERROR` log message is sent to the topic, unless `producer.send_log_messages` is `false`.
 
-Offsets are committed once a message is processed (at-least-once delivery). If the listener stops while processing a message, that message is read again on restart, so consumers must be idempotent.
+Offsets are committed once a message is processed. If the listener stops while processing a message, that message is read again on restart, so consumers must be idempotent.
 
 ### Fetch topic metadata
 
