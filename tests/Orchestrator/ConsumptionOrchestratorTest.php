@@ -242,6 +242,44 @@ final class ConsumptionOrchestratorTest extends TestCase
         self::assertTrue($messageCalled);
     }
 
+    /**
+     * @return iterable<string, array{int}>
+     */
+    public static function rebalanceCommitErrorProvider(): iterable
+    {
+        yield 'illegal generation' => [\RD_KAFKA_RESP_ERR_ILLEGAL_GENERATION];
+        yield 'rebalance in progress' => [\RD_KAFKA_RESP_ERR_REBALANCE_IN_PROGRESS];
+        yield 'unknown member id' => [\RD_KAFKA_RESP_ERR_UNKNOWN_MEMBER_ID];
+    }
+
+    #[Test]
+    #[DataProvider('rebalanceCommitErrorProvider')]
+    public function shouldKeepListeningWhenCommitIsRefusedByRebalance(int $error): void
+    {
+        $this->configureReceiveToBreakAfterOneMessage($this->kafkaMessage('body'));
+        $this->factory->method('createMessageFromRdKafka')->willReturn($this->message);
+        $this->rdKafkaConsumer->method('commit')->willThrowException(new \RdKafka\Exception('Commit refused', $error));
+        $warnings = $this->spyLoggedWarnings();
+
+        $exception = $this->listenUntilLoopBreaks($this->buildOrchestrator([$this->consumer(matches: true)]));
+
+        self::assertSame('Break infinite loop', $exception?->getMessage());
+        self::assertCount(1, $warnings);
+    }
+
+    #[Test]
+    public function shouldStopListeningWhenCommitFailsForAnotherReason(): void
+    {
+        $this->configureReceiveToBreakAfterOneMessage($this->kafkaMessage('body'));
+        $this->factory->method('createMessageFromRdKafka')->willReturn($this->message);
+        $failure = new \RdKafka\Exception('Broker down', \RD_KAFKA_RESP_ERR__ALL_BROKERS_DOWN);
+        $this->rdKafkaConsumer->method('commit')->willThrowException($failure);
+
+        $exception = $this->listenUntilLoopBreaks($this->buildOrchestrator([$this->consumer(matches: true)]));
+
+        self::assertSame($failure, $exception);
+    }
+
     #[Test]
     public function messageIsAcknowledgedAfterProcessing(): void
     {
@@ -599,6 +637,20 @@ final class ConsumptionOrchestratorTest extends TestCase
         });
 
         return $errors;
+    }
+
+    /**
+     * @return \ArrayObject<int, string>
+     */
+    private function spyLoggedWarnings(): \ArrayObject
+    {
+        /** @var \ArrayObject<int, string> $warnings */
+        $warnings = new \ArrayObject();
+        $this->logger->method('warning')->willReturnCallback(function (string $message) use ($warnings): void {
+            $warnings[] = $message;
+        });
+
+        return $warnings;
     }
 
     /**
