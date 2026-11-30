@@ -225,7 +225,9 @@ The listener logs it, does not commit the message, sends no log message, and sto
 
 To deduplicate a redelivery, use the `trackId` header. When the producer did not set it, the listener derives it from the Kafka record (topic, partition, offset and timestamp), so each delivery of the same record has the same `trackId`. A derived `trackId` identifies the record, not the business event: if a producer sends the same event twice, the two records have different derived `trackId` values.
 
-In multi-topic mode (several topics, one child process per topic), the parent process does not restart a child that stopped: the topic of that child is no longer consumed until the parent restarts. Run one `rossel:kafka:listen --topics=<topic>` process per topic if you throw `TransientFailureException`.
+In multi-topic mode (several topics, one child process per topic), when a child exits with a non-zero code, the parent stops the other children and exits with the code of that child, so the platform (Docker, Kubernetes, Northflank...) restarts the whole worker. The parent does not restart a child itself. A child that exits with code 0 (for example on a topic it is not allowed to read) does not stop the others.
+
+A commit refused because the consumer group is rebalancing is logged as a warning and does not stop the listener: the message is read again by the new owner of its partition, and deduplicated on `trackId`.
 
 After each message, one `EXEC_SUCCESS` or `EXEC_ERROR` log message is sent to the topic, unless `producer.send_log_messages` is `false`.
 
