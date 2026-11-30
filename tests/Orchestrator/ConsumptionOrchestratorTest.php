@@ -15,6 +15,7 @@ use Rossel\RosselKafka\Consumer\ConsumerInterface;
 use Rossel\RosselKafka\Enum\Config\Broker\TopicConfigKeys;
 use Rossel\RosselKafka\Enum\MessageHeaders\Area;
 use Rossel\RosselKafka\Enum\MessageHeaders\MessageType;
+use Rossel\RosselKafka\Exception\TransientFailureException;
 use Rossel\RosselKafka\Factory\MessageFactoryInterface;
 use Rossel\RosselKafka\Model\Message;
 use Rossel\RosselKafka\Model\MessageHeaders;
@@ -453,6 +454,26 @@ final class ConsumptionOrchestratorTest extends TestCase
         self::assertSame(['EXEC_ERROR'], $sentBodies->getArrayCopy());
         self::assertCount(1, $errors);
         self::assertSame([$rdKafkaMessage], $acknowledged->getArrayCopy());
+    }
+
+    #[Test]
+    public function shouldStopListeningWithoutCommitWhenConsumerFailsTransiently(): void
+    {
+        $this->configureReceiveToBreakAfterOneMessage($this->kafkaMessage('body'));
+        $this->factory->method('createMessageFromRdKafka')->willReturn($this->message);
+        $failure = new TransientFailureException('Database is down');
+        $consumer = $this->consumer(matches: true);
+        $consumer->method('__invoke')->willThrowException($failure);
+        $sentBodies = $this->spySentBodies();
+        $errors = $this->spyLoggedErrors();
+        $acknowledged = $this->spyAcknowledgedMessages();
+
+        $exception = $this->listenUntilLoopBreaks($this->buildOrchestrator([$consumer]));
+
+        self::assertSame($failure, $exception);
+        self::assertSame([], $acknowledged->getArrayCopy());
+        self::assertSame([], $sentBodies->getArrayCopy());
+        self::assertCount(1, $errors);
     }
 
     #[Test]

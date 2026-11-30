@@ -9,6 +9,7 @@ use RdKafka\Message as RdKafkaMessage;
 use Rossel\RosselKafka\Consumer\ConsumerInterface;
 use Rossel\RosselKafka\Enum\MessageHeaders\Area;
 use Rossel\RosselKafka\Enum\MessageHeaders\MessageType;
+use Rossel\RosselKafka\Exception\TransientFailureException;
 use Rossel\RosselKafka\Exception\UnauthorizedTopicOperationException;
 use Rossel\RosselKafka\Factory\MessageFactoryInterface;
 use Rossel\RosselKafka\Model\Message;
@@ -106,7 +107,8 @@ final readonly class ConsumptionOrchestrator implements ConsumptionOrchestratorI
     }
 
     /**
-     * A failing message is logged and skipped, so it never stops the listener.
+     * A failing message is logged and skipped, so it never stops the listener, except on a
+     * TransientFailureException: it is rethrown so the message is not committed and is read again on restart.
      * Sends one log message per message that could be built.
      */
     private function handleMessage(RdKafkaMessage $rdKafkaMessage, string $messageId, Topic $topic): ?Message
@@ -116,6 +118,13 @@ final readonly class ConsumptionOrchestrator implements ConsumptionOrchestratorI
         try {
             $message = $this->messageFactory->createMessageFromRdKafka($rdKafkaMessage);
             $consumed = $this->processRosselMessage($message, $messageId, $topic);
+        } catch (TransientFailureException $e) {
+            $this->logger->error(
+                \sprintf('Transient failure on message #%s from topic "%s", stopping without commit: %s', $messageId, $topic->getName(), $e->getMessage()),
+                ['id' => $messageId, 'topic' => $topic->getName(), 'exception' => $e],
+            );
+
+            throw $e;
         } catch (\Throwable $e) {
             $consumed = false;
             $this->logger->error(
