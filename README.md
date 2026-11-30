@@ -223,6 +223,8 @@ try {
 
 The listener logs it, does not commit the message, sends no log message, and stops with a non-zero exit code. After the restart, the message is read again (at-least-once delivery), so a consumer that throws `TransientFailureException` must be idempotent. Do not throw it for a permanent failure: the listener would stop on the same message at every restart.
 
+To deduplicate a redelivery, use the `trackId` header. When the producer did not set it, the listener derives it from the Kafka record (topic, partition, offset and timestamp), so each delivery of the same record has the same `trackId`. A derived `trackId` identifies the record, not the business event: if a producer sends the same event twice, the two records have different derived `trackId` values.
+
 In multi-topic mode (several topics, one child process per topic), the parent process does not restart a child that stopped: the topic of that child is no longer consumed until the parent restarts. Run one `rossel:kafka:listen --topics=<topic>` process per topic if you throw `TransientFailureException`.
 
 After each message, one `EXEC_SUCCESS` or `EXEC_ERROR` log message is sent to the topic, unless `producer.send_log_messages` is `false`.
