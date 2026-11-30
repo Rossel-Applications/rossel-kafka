@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Rossel\RosselKafka\Factory;
 
+use Ramsey\Uuid\Uuid;
 use RdKafka\Message as RdKafkaMessage;
 use Rossel\RosselKafka\Enum\MessageHeaders\Area;
 use Rossel\RosselKafka\Enum\MessageHeaders\MessageType;
@@ -14,6 +15,9 @@ use Symfony\Component\OptionsResolver\OptionsResolver;
 
 final readonly class MessageFactory implements MessageFactoryInterface
 {
+    // Namespace of the track ids derived from a Kafka record (UUIDv5). Never change it: it would change every derived id.
+    private const RECORD_TRACK_ID_NAMESPACE = '0b8e5c3e-6f1a-4d2b-9a57-3c1f2e8d4b60';
+
     /**
      * @throws \Exception
      */
@@ -69,7 +73,7 @@ final readonly class MessageFactory implements MessageFactoryInterface
             area: Area::from($area),
             from: $from,
             messageType: MessageType::from($messageType),
-            trackId: $trackId,
+            trackId: $trackId ?? self::deriveTrackId($message),
             dateTime: null === $dateTimeString ? null : new \DateTimeImmutable($dateTimeString),
             dateTimeOriginal: null === $dateTimeOriginalString ? null : new \DateTimeImmutable($dateTimeOriginalString),
             fromOriginal: $fromOriginal,
@@ -77,6 +81,18 @@ final readonly class MessageFactory implements MessageFactoryInterface
             version: $version,
             additionalHeaders: $additionalHeaders,
         );
+    }
+
+    /**
+     * A record without a track id gets the same one at each delivery, so consumers can deduplicate a redelivery.
+     * The timestamp tells apart two records at the same offset of a topic that was deleted and created again.
+     */
+    private static function deriveTrackId(RdKafkaMessage $message): string
+    {
+        return Uuid::uuid5(
+            self::RECORD_TRACK_ID_NAMESPACE,
+            \sprintf('%s/%d/%d/%d', $message->topic_name, $message->partition, $message->offset, $message->timestamp),
+        )->toString();
     }
 
     /**
