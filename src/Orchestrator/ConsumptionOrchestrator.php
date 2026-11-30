@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Rossel\RosselKafka\Orchestrator;
 
 use Psr\Log\LoggerInterface;
+use RdKafka\Exception as RdKafkaException;
+use RdKafka\KafkaConsumer;
 use RdKafka\Message as RdKafkaMessage;
 use Rossel\RosselKafka\Consumer\ConsumerInterface;
 use Rossel\RosselKafka\Enum\MessageHeaders\Area;
@@ -28,6 +30,14 @@ final readonly class ConsumptionOrchestrator implements ConsumptionOrchestratorI
         \RD_KAFKA_RESP_ERR__PARTITION_EOF,
         \RD_KAFKA_RESP_ERR__TIMED_OUT,
         \RD_KAFKA_RESP_ERR__TRANSPORT,
+    ];
+
+    // The broker refuses a commit with these when the group rebalanced after the message was read. The message is
+    // processed but not committed: the new owner of the partition reads it again, so the listener can go on.
+    private const REBALANCE_COMMIT_ERRORS = [
+        \RD_KAFKA_RESP_ERR_ILLEGAL_GENERATION,
+        \RD_KAFKA_RESP_ERR_REBALANCE_IN_PROGRESS,
+        \RD_KAFKA_RESP_ERR_UNKNOWN_MEMBER_ID,
     ];
 
     /**
@@ -97,12 +107,27 @@ final readonly class ConsumptionOrchestrator implements ConsumptionOrchestratorI
 
             $rosselMessage = $this->handleMessage($message, $messageId, $topic);
 
-            // Marque le message comme "traité"
-            $consumer->commit($message);
+            $this->commit($consumer, $message, $messageId, $topic);
 
             if (null !== $rosselMessage && null !== $onMessageCallable) {
                 $onMessageCallable($topic, $rosselMessage->getType());
             }
+        }
+    }
+
+    private function commit(KafkaConsumer $consumer, RdKafkaMessage $message, string $messageId, Topic $topic): void
+    {
+        try {
+            $consumer->commit($message);
+        } catch (RdKafkaException $e) {
+            if (!\in_array($e->getCode(), self::REBALANCE_COMMIT_ERRORS, true)) {
+                throw $e;
+            }
+
+            $this->logger->warning(
+                \sprintf('Commit of message #%s from topic "%s" refused by a rebalance, the message will be read again: %s', $messageId, $topic->getName(), $e->getMessage()),
+                ['id' => $messageId, 'topic' => $topic->getName(), 'exception' => $e],
+            );
         }
     }
 
