@@ -183,6 +183,42 @@ final class MessageFactoryTest extends TestCase
     }
 
     #[Test]
+    public function shouldGiveSameTrackIdToEachDeliveryOfRecordWithoutTrackId(): void
+    {
+        $firstDelivery = $this->factory->createMessageFromRdKafka($this->recordWithoutTrackId());
+        $secondDelivery = $this->factory->createMessageFromRdKafka($this->recordWithoutTrackId());
+
+        self::assertSame(
+            $firstDelivery->getHeaders()[MessageHeaders::KEY_TRACK_ID],
+            $secondDelivery->getHeaders()[MessageHeaders::KEY_TRACK_ID],
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, int, int, int}>
+     */
+    public static function otherRecordProvider(): iterable
+    {
+        yield 'other topic' => ['other.topic', 0, 42, 1700000000000];
+        yield 'other partition' => ['customer.topic', 1, 42, 1700000000000];
+        yield 'other offset' => ['customer.topic', 0, 43, 1700000000000];
+        yield 'same offset in a recreated topic' => ['customer.topic', 0, 42, 1800000000000];
+    }
+
+    #[Test]
+    #[DataProvider('otherRecordProvider')]
+    public function shouldGiveDifferentTrackIdToOtherRecordWithoutTrackId(string $topic, int $partition, int $offset, int $timestamp): void
+    {
+        $record = $this->factory->createMessageFromRdKafka($this->recordWithoutTrackId());
+        $otherRecord = $this->factory->createMessageFromRdKafka($this->recordWithoutTrackId($topic, $partition, $offset, $timestamp));
+
+        self::assertNotSame(
+            $record->getHeaders()[MessageHeaders::KEY_TRACK_ID],
+            $otherRecord->getHeaders()[MessageHeaders::KEY_TRACK_ID],
+        );
+    }
+
+    #[Test]
     public function nullDateTimeDoesNotThrow(): void
     {
         $rdMessage = $this->buildRdKafkaMessage('{}', [
@@ -363,6 +399,21 @@ final class MessageFactoryTest extends TestCase
         $message->headers = $headers;
 
         return $message;
+    }
+
+    private function recordWithoutTrackId(
+        string $topic = 'customer.topic',
+        int $partition = 0,
+        int $offset = 42,
+        int $timestamp = 1700000000000,
+    ): RdKafkaMessage {
+        $record = $this->buildRdKafkaMessage('{}', [MessageHeaders::KEY_TRACK_ID => null]);
+        $record->topic_name = $topic;
+        $record->partition = $partition;
+        $record->offset = $offset;
+        $record->timestamp = $timestamp;
+
+        return $record;
     }
 
     /**
