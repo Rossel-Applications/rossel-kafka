@@ -26,10 +26,14 @@ final class ListenCommand extends Command
     private const COMMAND_OPTION_TOPIC_SHORTCUT = 't';
     private const COMMAND_OPTION_TOPIC_DESCRIPTION = 'Topics to listen to (separated by comma)';
 
+    /**
+     * @param list<string> $childCommandPrefix how a child process runs this application's console
+     */
     public function __construct(
         private readonly ConsumptionOrchestratorInterface $consumptionOrchestrator,
         private readonly KafkaTopicsFetcherInterface $kafkaTopicsFetcher,
         private readonly LoggerInterface $logger,
+        private readonly array $childCommandPrefix = ['php', 'bin/console'],
     ) {
         parent::__construct();
     }
@@ -97,7 +101,7 @@ final class ListenCommand extends Command
      */
     private function runParallel(array $topics, TableListenOutputStrategy $strategy): int
     {
-        $baseArgs = ['php', 'bin/console', (string) $this->getName(), '--no-interaction'];
+        $baseArgs = [...$this->childCommandPrefix, (string) $this->getName(), '--no-interaction'];
 
         /** @var list<array{topic: Topic, process: Process}> $running */
         $running = [];
@@ -117,10 +121,21 @@ final class ListenCommand extends Command
 
         do {
             foreach ($running as $key => $item) {
+                // Checked before reading the output, so the last lines of a finished child are not lost
+                $finished = !$item['process']->isRunning();
                 $this->routeProcessOutput($item['process'], $item['topic'], $strategy);
 
-                if (!$item['process']->isRunning()) {
-                    unset($running[$key]);
+                if (!$finished) {
+                    continue;
+                }
+
+                unset($running[$key]);
+                $exitCode = $item['process']->getExitCode() ?? Command::FAILURE;
+
+                if (Command::SUCCESS !== $exitCode) {
+                    $this->stopChildren($running, $item['topic'], $exitCode, $strategy);
+
+                    return $exitCode;
                 }
             }
 
@@ -128,6 +143,23 @@ final class ListenCommand extends Command
         } while (!empty($running));
 
         return Command::SUCCESS;
+    }
+
+    /**
+     * Fail fast: once a child failed, stop the others so the parent exits and the platform restarts the whole worker.
+     * Otherwise the topic of the failed child would no longer be consumed while the worker looks healthy.
+     *
+     * @param array<array{topic: Topic, process: Process}> $running
+     */
+    private function stopChildren(array $running, Topic $failedTopic, int $exitCode, TableListenOutputStrategy $strategy): void
+    {
+        $message = \sprintf('Listener of topic "%s" exited with code %d, stopping the other listeners.', $failedTopic->getName(), $exitCode);
+        $strategy->printRow(date('H:i:s'), $failedTopic->getName(), $message);
+        $this->logger->error($message, ['topic' => $failedTopic->getName(), 'exitCode' => $exitCode]);
+
+        foreach ($running as $item) {
+            $item['process']->stop(10); // SIGTERM, then SIGKILL after 10 seconds
+        }
     }
 
     /**

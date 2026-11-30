@@ -11,6 +11,7 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Rossel\RosselKafka\Command\ListenCommand;
 use Rossel\RosselKafka\Enum\Config\Broker\TopicConfigKeys;
+use Rossel\RosselKafka\Enum\Topic\TopicDirection;
 use Rossel\RosselKafka\Model\Topic;
 use Rossel\RosselKafka\Orchestrator\ConsumptionOrchestratorInterface;
 use Rossel\RosselKafka\Service\KafkaTopicsFetcherInterface;
@@ -216,22 +217,64 @@ final class ListenCommandTest extends TestCase
     #[Test]
     public function commaSeparatedTopicsAreParsedIndividually(): void
     {
+        $this->fetcherReturnsLogAndSubTopics();
+
+        // Two topics → multi-topic mode: one child process per topic, here children that exit successfully.
+        $exitCode = $this->executeWithChildren('exit(0);');
+
+        self::assertSame(Command::SUCCESS, $exitCode);
+    }
+
+    #[Test]
+    public function shouldExitWithCodeOfChildThatFailed(): void
+    {
+        $this->fetcherReturnsLogAndSubTopics();
+
+        $exitCode = $this->executeWithChildren('exit(3);');
+
+        self::assertSame(3, $exitCode);
+    }
+
+    #[Test]
+    public function shouldStopOtherChildrenWhenOneChildFails(): void
+    {
+        $this->fetcherReturnsLogAndSubTopics();
+        // The log topic child fails at once, the subscription topic child would run for 30 seconds.
+        $failingTopic = '--topics='.TopicConfigKeys::KAFKA_TOPIC_PUBLIC_LOG_OUTPUT_V1_JSON_DELETE->value;
+        $start = microtime(true);
+
+        $exitCode = $this->executeWithChildren(\sprintf('in_array("%s", $argv, true) ? exit(3) : sleep(30);', $failingTopic));
+
+        self::assertSame(3, $exitCode);
+        self::assertLessThan(10, microtime(true) - $start);
+    }
+
+    private function fetcherReturnsLogAndSubTopics(): void
+    {
         $this->fetcher
             ->method('get')
             ->willReturnMap([
-                [TopicConfigKeys::KAFKA_TOPIC_PUBLIC_LOG_OUTPUT_V1_JSON_DELETE, $this->logTopic],
-                [TopicConfigKeys::KAFKA_TOPIC_PUBLIC_SUBSCRIPTION_INPUT_V1_JSON_DELETE, $this->subTopic],
+                [TopicConfigKeys::KAFKA_TOPIC_PUBLIC_LOG_OUTPUT_V1_JSON_DELETE, $this->consumable($this->logTopic)],
+                [TopicConfigKeys::KAFKA_TOPIC_PUBLIC_SUBSCRIPTION_INPUT_V1_JSON_DELETE, $this->consumable($this->subTopic)],
             ]);
+    }
 
-        // Two topics → multi-topic mode (parallel). The processes will exit immediately
-        // since 'php bin/console' won't exist, but the command still returns SUCCESS.
-        $tester = new CommandTester($this->command);
-        $exitCode = $tester->execute([
+    private function consumable(Topic $topic): Topic
+    {
+        return new Topic(configKey: $topic->getConfigKey(), name: $topic->getName(), direction: TopicDirection::CONSUME);
+    }
+
+    /**
+     * Runs the command on the log and subscription topics, with child processes that run the given PHP code.
+     */
+    private function executeWithChildren(string $childCode): int
+    {
+        $command = new ListenCommand($this->orchestrator, $this->fetcher, $this->logger, ['php', '-r', $childCode, '--']);
+
+        return (new CommandTester($command))->execute([
             '--topics' => TopicConfigKeys::KAFKA_TOPIC_PUBLIC_LOG_OUTPUT_V1_JSON_DELETE->value
                 .','.TopicConfigKeys::KAFKA_TOPIC_PUBLIC_SUBSCRIPTION_INPUT_V1_JSON_DELETE->value,
         ]);
-
-        self::assertSame(Command::SUCCESS, $exitCode);
     }
 
     #[Test]
