@@ -20,6 +20,7 @@ use Rossel\RosselKafka\Model\Topic;
 use Rossel\RosselKafka\Service\Connector\KafkaConnectorInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\DependencyInjection\Attribute\AutowireIterator;
+use Symfony\Contracts\Service\ResetInterface;
 
 final readonly class ConsumptionOrchestrator implements ConsumptionOrchestratorInterface
 {
@@ -53,6 +54,10 @@ final readonly class ConsumptionOrchestrator implements ConsumptionOrchestratorI
         private string $appName,
         #[Autowire(param: 'rossel_kafka.producer.send_log_messages')]
         private bool $sendLogMessages = true,
+        // Resets the services tagged kernel.reset after each message, as Symfony does between two requests.
+        // Null without FrameworkBundle, which registers the services_resetter service.
+        #[Autowire(service: 'services_resetter')]
+        private ?ResetInterface $servicesResetter = null,
     ) {
     }
 
@@ -105,9 +110,14 @@ final readonly class ConsumptionOrchestrator implements ConsumptionOrchestratorI
             $messageId = \sprintf('%d:%d', $message->partition, $message->offset);
             $this->logger->info('Message received from consumer.', ['id' => $messageId]);
 
-            $rosselMessage = $this->handleMessage($message, $messageId, $topic);
+            try {
+                $rosselMessage = $this->handleMessage($message, $messageId, $topic);
 
-            $this->commit($consumer, $message, $messageId, $topic);
+                $this->commit($consumer, $message, $messageId, $topic);
+            } finally {
+                // Each message is a unit of work: the next one must not see the state this one left
+                $this->servicesResetter?->reset();
+            }
 
             if (null !== $rosselMessage && null !== $onMessageCallable) {
                 $onMessageCallable($topic, $rosselMessage->getType());
