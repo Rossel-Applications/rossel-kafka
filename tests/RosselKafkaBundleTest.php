@@ -16,9 +16,9 @@ use Rossel\RosselKafka\Orchestrator\ConsumptionOrchestrator;
 use Rossel\RosselKafka\RosselKafkaBundle;
 use Rossel\RosselKafka\Service\Connector\KafkaConnector;
 use Rossel\RosselKafka\Service\KafkaTopicsFetcher;
+use Rossel\RosselKafka\Tests\Fixtures\ResetSpy;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
-use Symfony\Component\HttpKernel\DependencyInjection\ServicesResetter;
 
 final class RosselKafkaBundleTest extends TestCase
 {
@@ -75,7 +75,7 @@ final class RosselKafkaBundleTest extends TestCase
             'broker' => ['url' => 'kafka://localhost:9092'],
             'producer' => ['app_name' => 'test-app'],
         ]);
-        $container->register('services_resetter', ServicesResetter::class)->setArguments([new \ArrayIterator([]), []]);
+        $container->register('services_resetter', ResetSpy::class);
 
         $container->compile();
 
