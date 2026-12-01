@@ -18,6 +18,7 @@ use Rossel\RosselKafka\Service\Connector\KafkaConnector;
 use Rossel\RosselKafka\Service\KafkaTopicsFetcher;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\HttpKernel\DependencyInjection\ServicesResetter;
 
 final class RosselKafkaBundleTest extends TestCase
 {
@@ -61,9 +62,25 @@ final class RosselKafkaBundleTest extends TestCase
         self::assertInstanceOf(DummyConsumer::class, $consumers[0]);
         self::assertSame('test-app', $this->property($orchestrator, 'appName'));
         self::assertFalse($this->property($orchestrator, 'sendLogMessages'));
+        self::assertNull($this->property($orchestrator, 'servicesResetter'), 'no FrameworkBundle, so no services_resetter');
         self::assertSame('offer.output', $topicsFetcher->get(TopicConfigKeys::KAFKA_TOPIC_PUBLIC_OFFER_OUTPUT_V1_JSON_DELETE)->getName());
         self::assertSame('user', $this->property($connector, 'saslUsername'));
         self::assertSame('secret', $this->property($connector, 'saslPassword'));
+    }
+
+    #[Test]
+    public function shouldInjectServicesResetterWhenFrameworkBundleRegistersIt(): void
+    {
+        $container = $this->buildContainer([
+            'broker' => ['url' => 'kafka://localhost:9092'],
+            'producer' => ['app_name' => 'test-app'],
+        ]);
+        $container->register('services_resetter', ServicesResetter::class)->setArguments([new \ArrayIterator([]), []]);
+
+        $container->compile();
+
+        $orchestrator = $container->get(ConsumptionOrchestrator::class);
+        self::assertSame($container->get('services_resetter'), $this->property($orchestrator, 'servicesResetter'));
     }
 
     /**

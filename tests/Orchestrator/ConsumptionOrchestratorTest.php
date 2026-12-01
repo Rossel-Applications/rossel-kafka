@@ -22,6 +22,7 @@ use Rossel\RosselKafka\Model\MessageHeaders;
 use Rossel\RosselKafka\Model\Topic;
 use Rossel\RosselKafka\Orchestrator\ConsumptionOrchestrator;
 use Rossel\RosselKafka\Service\Connector\KafkaConnectorInterface;
+use Symfony\Contracts\Service\ResetInterface;
 
 /**
  * ConsumptionOrchestrator::listen() runs an infinite loop.
@@ -514,6 +515,49 @@ final class ConsumptionOrchestratorTest extends TestCase
         self::assertCount(1, $errors);
     }
 
+    // -------------------------------------------------------------------------
+    // Services reset between messages
+    // -------------------------------------------------------------------------
+
+    /**
+     * @return iterable<string, array{?\Throwable}>
+     */
+    public static function consumerOutcomeProvider(): iterable
+    {
+        yield 'consumed' => [null];
+        yield 'failed and skipped' => [new \LogicException('Consumer failure')];
+        yield 'failed transiently' => [new TransientFailureException('Database is down')];
+    }
+
+    #[Test]
+    #[DataProvider('consumerOutcomeProvider')]
+    public function shouldResetServicesOnceAfterEachMessage(?\Throwable $failure): void
+    {
+        $this->configureReceiveToBreakAfterOneMessage($this->kafkaMessage('body'));
+        $this->factory->method('createMessageFromRdKafka')->willReturn($this->message);
+        $consumer = $this->consumer(matches: true);
+        if (null !== $failure) {
+            $consumer->method('__invoke')->willThrowException($failure);
+        }
+        $resetter = $this->spyResetter();
+
+        $this->listenUntilLoopBreaks($this->buildOrchestrator([$consumer], servicesResetter: $resetter));
+
+        self::assertSame('reset', end($resetter->events));
+        self::assertSame(1, array_count_values($resetter->events)['reset']);
+    }
+
+    #[Test]
+    public function shouldNotResetServicesWhileIdle(): void
+    {
+        $this->configureReceiveToBreakAfter(3);
+        $resetter = $this->spyResetter();
+
+        $this->listenUntilLoopBreaks($this->buildOrchestrator(servicesResetter: $resetter));
+
+        self::assertSame([], $resetter->events);
+    }
+
     #[Test]
     public function shouldKeepListeningWhenMessageHeadersAreInvalid(): void
     {
@@ -539,7 +583,7 @@ final class ConsumptionOrchestratorTest extends TestCase
     /**
      * @param list<ConsumerInterface> $consumers
      */
-    private function buildOrchestrator(array $consumers = [], bool $sendLogMessages = true): ConsumptionOrchestrator
+    private function buildOrchestrator(array $consumers = [], bool $sendLogMessages = true, ?ResetInterface $servicesResetter = null): ConsumptionOrchestrator
     {
         return new ConsumptionOrchestrator(
             logger: $this->logger,
@@ -548,7 +592,21 @@ final class ConsumptionOrchestratorTest extends TestCase
             consumers: $consumers,
             appName: 'test-app',
             sendLogMessages: $sendLogMessages,
+            servicesResetter: $servicesResetter,
         );
+    }
+
+    /**
+     * Counts the resets, and when each one happened compared to the commits.
+     */
+    private function spyResetter(): ResetSpy
+    {
+        $resetter = new ResetSpy();
+        $this->rdKafkaConsumer->method('commit')->willReturnCallback(static function () use ($resetter): void {
+            $resetter->events[] = 'commit';
+        });
+
+        return $resetter;
     }
 
     /**
@@ -676,5 +734,19 @@ final class ConsumptionOrchestratorTest extends TestCase
         }
 
         return null;
+    }
+}
+
+/**
+ * Records each reset in the shared event list, so tests can check it comes after the commit.
+ */
+final class ResetSpy implements ResetInterface
+{
+    /** @var list<string> */
+    public array $events = [];
+
+    public function reset(): void
+    {
+        $this->events[] = 'reset';
     }
 }
