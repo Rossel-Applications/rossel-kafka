@@ -76,3 +76,18 @@ The `id` in the consumer logs used to be empty. It is now `partition:offset`, fo
 ### An unexpected Kafka error stops the listener with its code
 
 A Kafka error other than "no message yet" now throws a `\RuntimeException` with the librdkafka error code, instead of a `\LogicException`. `rossel:kafka:listen` logs it and exits, as before.
+
+## Behaviour changes in later 1.x versions
+
+### 1.2: services are reset after each consumed message
+
+`rossel:kafka:listen` now calls Symfony's `services_resetter` after each message, whether it succeeded or failed, like `messenger:consume` and like Symfony between two HTTP requests. It resets the services tagged `kernel.reset` that were already created: Doctrine clears its entity managers and reopens a closed one, Monolog flushes its buffers, in-memory caches are emptied. Without FrameworkBundle (no `services_resetter` service), nothing changes.
+
+Check your consumers for state carried from one message to the next:
+
+- **Entities do not survive a message.** An entity loaded by a previous message is detached after the reset. Do not keep entities in service properties across messages; keep their identifiers and load them again.
+- **In-memory caches are emptied after each message.** Data cached in an `ArrayAdapter` or in the Doctrine identity map is loaded again by the next message.
+- **`fingers_crossed` logs are scoped to one message.** An error is logged with the buffered logs of its own message only.
+- **Services that do not implement `ResetInterface` are not reset.** A service that keeps its own state (a cached token, an in-memory list) keeps it. Make it stateless, or implement `Symfony\Contracts\Service\ResetInterface`.
+
+If your app resets services itself between messages (for example a Messenger middleware calling `Doctrine\Bundle\DoctrineBundle\Registry::reset()`), you can remove it. Keeping it is harmless.
