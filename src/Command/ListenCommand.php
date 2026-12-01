@@ -80,8 +80,12 @@ final class ListenCommand extends Command
                 );
 
                 return Command::SUCCESS;
-            } catch (\Exception $e) {
-                $this->logger->error($e->getMessage());
+            } catch (\Throwable $e) {
+                // The exception in the context gives Monolog its class and stack trace
+                $this->logger->error(
+                    \sprintf('Listener of topic "%s" stopped: %s', $topics[0]->getName(), $e->getMessage()),
+                    ['topic' => $topics[0]->getName(), 'exception' => $e],
+                );
 
                 return Command::FAILURE;
             }
