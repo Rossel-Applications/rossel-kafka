@@ -22,6 +22,7 @@ use Rossel\RosselKafka\Model\MessageHeaders;
 use Rossel\RosselKafka\Model\Topic;
 use Rossel\RosselKafka\Orchestrator\ConsumptionOrchestrator;
 use Rossel\RosselKafka\Service\Connector\KafkaConnectorInterface;
+use Rossel\RosselKafka\Tests\Fixtures\ResetSpy;
 use Symfony\Contracts\Service\ResetInterface;
 
 /**
@@ -734,19 +735,5 @@ final class ConsumptionOrchestratorTest extends TestCase
         }
 
         return null;
-    }
-}
-
-/**
- * Records each reset in the shared event list, so tests can check it comes after the commit.
- */
-final class ResetSpy implements ResetInterface
-{
-    /** @var list<string> */
-    public array $events = [];
-
-    public function reset(): void
-    {
-        $this->events[] = 'reset';
     }
 }
