@@ -192,22 +192,51 @@ final class ListenCommandTest extends TestCase
     // -------------------------------------------------------------------------
 
     #[Test]
-    public function executeReturnsFailureWhenOrchestratorThrows(): void
+    public function shouldLogFullExceptionAndTopicWhenListenerStops(): void
     {
-        $this->fetcher
-            ->method('get')
-            ->willReturn($this->logTopic);
+        $failure = new \RuntimeException('Broker: Specified group generation id is not valid');
+        [$exitCode, $errors] = $this->executeSingleTopicListenerThatThrows($failure);
 
-        $this->orchestrator
-            ->method('listen')
-            ->willThrowException(new \RuntimeException('Kafka connection failed'));
+        self::assertSame(Command::FAILURE, $exitCode);
+        self::assertCount(1, $errors);
+        self::assertStringContainsString('log.output', $errors[0]['message']);
+        self::assertStringContainsString('Broker: Specified group generation id is not valid', $errors[0]['message']);
+        self::assertSame($failure, $errors[0]['context']['exception'] ?? null);
+        self::assertSame('log.output', $errors[0]['context']['topic'] ?? null);
+    }
 
-        $tester = new CommandTester($this->command);
-        $exitCode = $tester->execute([
+    #[Test]
+    public function shouldLogAndFailWhenListenerThrowsAnError(): void
+    {
+        $failure = new \TypeError('Unexpected type');
+        [$exitCode, $errors] = $this->executeSingleTopicListenerThatThrows($failure);
+
+        self::assertSame(Command::FAILURE, $exitCode);
+        self::assertCount(1, $errors);
+        self::assertSame($failure, $errors[0]['context']['exception'] ?? null);
+    }
+
+    /**
+     * Runs the command on one consumable topic whose listener throws, and returns the exit code and the logged errors.
+     *
+     * @return array{int, list<array{message: string, context: array<string, mixed>}>}
+     */
+    private function executeSingleTopicListenerThatThrows(\Throwable $failure): array
+    {
+        $this->fetcher->method('get')->willReturn($this->consumable($this->logTopic));
+        $this->orchestrator->method('listen')->willThrowException($failure);
+        $errors = [];
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->method('error')->willReturnCallback(function (string $message, array $context = []) use (&$errors): void {
+            $errors[] = ['message' => $message, 'context' => $context];
+        });
+        $command = new ListenCommand($this->orchestrator, $this->fetcher, $logger);
+
+        $exitCode = (new CommandTester($command))->execute([
             '--topics' => TopicConfigKeys::KAFKA_TOPIC_PUBLIC_LOG_OUTPUT_V1_JSON_DELETE->value,
         ]);
 
-        self::assertSame(Command::FAILURE, $exitCode);
+        return [$exitCode, $errors];
     }
 
     // -------------------------------------------------------------------------
