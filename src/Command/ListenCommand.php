@@ -14,17 +14,21 @@ use Rossel\RosselKafka\Orchestrator\ConsumptionOrchestratorInterface;
 use Rossel\RosselKafka\Service\KafkaTopicsFetcherInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Command\SignalableCommandInterface;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Process\Process;
 
 #[AsCommand(name: 'rossel:kafka:listen', description: 'Launch Kafka listeners')]
-final class ListenCommand extends Command
+final class ListenCommand extends Command implements SignalableCommandInterface
 {
     private const COMMAND_OPTION_TOPIC_NAME = 'topics';
     private const COMMAND_OPTION_TOPIC_SHORTCUT = 't';
     private const COMMAND_OPTION_TOPIC_DESCRIPTION = 'Topics to listen to (separated by comma)';
+
+    /** @var array<array{topic: Topic, process: Process}> the children of the multi-topic mode still running */
+    private array $running = [];
 
     /**
      * @param list<string> $childCommandPrefix how a child process runs this application's console
@@ -36,6 +40,31 @@ final class ListenCommand extends Command
         private readonly array $childCommandPrefix = ['php', 'bin/console'],
     ) {
         parent::__construct();
+    }
+
+    /**
+     * Without pcntl the console cannot catch a signal: subscribing to none keeps the command usable.
+     *
+     * @return list<int>
+     */
+    public function getSubscribedSignals(): array
+    {
+        return \extension_loaded('pcntl') ? [\SIGTERM, \SIGINT] : [];
+    }
+
+    /**
+     * A platform stops a worker with SIGTERM when it redeploys or scales it down: a requested stop, which exits with 0.
+     * Since Symfony 8.2 the console exits with 128 + the signal number unless the command says otherwise. The children
+     * of the multi-topic mode get the signal in turn. A message being processed is not committed: it is read again at
+     * the next start.
+     */
+    public function handleSignal(int $signal, int|false $previousExitCode = 0): int
+    {
+        foreach ($this->running as $item) {
+            $item['process']->stop(10); // SIGTERM, then SIGKILL after 10 seconds
+        }
+
+        return Command::SUCCESS;
     }
 
     protected function configure(): void
@@ -107,9 +136,6 @@ final class ListenCommand extends Command
     {
         $baseArgs = [...$this->childCommandPrefix, (string) $this->getName(), '--no-interaction'];
 
-        /** @var list<array{topic: Topic, process: Process}> $running */
-        $running = [];
-
         foreach ($topics as $topic) {
             $strategy->onStart($topic); // pre-register color before output starts
 
@@ -120,11 +146,11 @@ final class ListenCommand extends Command
 
             $process->start();
 
-            $running[] = ['topic' => $topic, 'process' => $process];
+            $this->running[] = ['topic' => $topic, 'process' => $process];
         }
 
         do {
-            foreach ($running as $key => $item) {
+            foreach ($this->running as $key => $item) {
                 // Checked before reading the output, so the last lines of a finished child are not lost
                 $finished = !$item['process']->isRunning();
                 $this->routeProcessOutput($item['process'], $item['topic'], $strategy);
@@ -133,18 +159,18 @@ final class ListenCommand extends Command
                     continue;
                 }
 
-                unset($running[$key]);
+                unset($this->running[$key]);
                 $exitCode = $item['process']->getExitCode() ?? Command::FAILURE;
 
                 if (Command::SUCCESS !== $exitCode) {
-                    $this->stopChildren($running, $item['topic'], $exitCode, $strategy);
+                    $this->stopChildren($this->running, $item['topic'], $exitCode, $strategy);
 
                     return $exitCode;
                 }
             }
 
             usleep(50000); // 50 ms polling
-        } while (!empty($running));
+        } while (!empty($this->running));
 
         return Command::SUCCESS;
     }
