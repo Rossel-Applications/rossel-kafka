@@ -104,17 +104,14 @@ final class ConsumptionOrchestratorTest extends TestCase
     }
 
     #[Test]
-    public function listenWorksWithoutOnStartCallable(): void
+    public function listenConsumesWithoutOnStartCallable(): void
     {
         $this->configureReceiveToBreakAfter(0);
 
-        try {
-            $this->buildOrchestrator()->listen($this->topic);
-        } catch (\RuntimeException) {
-        }
+        // The first consume() breaks the loop: reaching it proves the listener started without the callable
+        $this->expectExceptionObject(new \RuntimeException('Break infinite loop'));
 
-        // No exception thrown before the loop break = pass
-        $this->addToAssertionCount(1);
+        $this->buildOrchestrator()->listen($this->topic);
     }
 
     // -------------------------------------------------------------------------
