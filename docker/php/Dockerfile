@@ -47,6 +47,7 @@ RUN docker-php-ext-install \
   opcache \
   xsl \
   exif \
+  pcntl \
   soap
 
 COPY ./docker/php/conf.d ${PHP_INI_DIR}/conf.d
