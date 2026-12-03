@@ -5,7 +5,7 @@ declare(strict_types=1);
 /*
  * A worker that runs rossel:kafka:listen as a platform does: a console application with an event dispatcher, as
  * FrameworkBundle gives it. The listeners of the topics only wait, so a test can stop the worker with a signal.
- * Its arguments are those of the command (--topics=...). Each listener writes "listening" once it waits.
+ * LISTEN_TOPICS gives the topics option of the command. Each listener writes "listening" once it waits.
  */
 
 use Psr\Log\NullLogger;
@@ -67,4 +67,4 @@ $application = new Application();
 $application->setDispatcher(new EventDispatcher());
 // The children of the multi-topic mode wait as the listener of a topic does
 $application->addCommand(new ListenCommand($orchestrator, $fetcher, new NullLogger(), ['php', '-r', 'fwrite(STDERR, "listening\n"); sleep(30);', '--']));
-$application->run(new ArgvInput(['console', 'rossel:kafka:listen', ...array_slice($argv, 1)]));
+$application->run(new ArgvInput(['console', 'rossel:kafka:listen', '--topics='.getenv('LISTEN_TOPICS')]));
