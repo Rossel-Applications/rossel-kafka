@@ -13,19 +13,18 @@ use Rossel\RosselKafka\Model\Topic;
 use Rossel\RosselKafka\Orchestrator\ConsumptionOrchestratorInterface;
 use Rossel\RosselKafka\Service\KafkaTopicsFetcherInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Attribute\Option;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Command\SignalableCommandInterface;
 use Symfony\Component\Console\Input\InputInterface;
-use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Process\Process;
 
-#[AsCommand(name: 'rossel:kafka:listen', description: 'Launch Kafka listeners')]
-final class ListenCommand extends Command implements SignalableCommandInterface
+#[AsCommand(name: self::NAME, description: 'Launch Kafka listeners')]
+final class ListenCommand implements SignalableCommandInterface
 {
-    private const COMMAND_OPTION_TOPIC_NAME = 'topics';
-    private const COMMAND_OPTION_TOPIC_SHORTCUT = 't';
-    private const COMMAND_OPTION_TOPIC_DESCRIPTION = 'Topics to listen to (separated by comma)';
+    private const NAME = 'rossel:kafka:listen';
+    private const TOPICS_OPTION = 'topics';
 
     /** @var array<array{topic: Topic, process: Process}> the children of the multi-topic mode still running */
     private array $running = [];
@@ -39,7 +38,6 @@ final class ListenCommand extends Command implements SignalableCommandInterface
         private readonly LoggerInterface $logger,
         private readonly array $childCommandPrefix = ['php', 'bin/console'],
     ) {
-        parent::__construct();
     }
 
     /**
@@ -67,18 +65,12 @@ final class ListenCommand extends Command implements SignalableCommandInterface
         return Command::SUCCESS;
     }
 
-    protected function configure(): void
-    {
-        $this->addOption(
-            name: self::COMMAND_OPTION_TOPIC_NAME,
-            shortcut: self::COMMAND_OPTION_TOPIC_SHORTCUT,
-            mode: InputOption::VALUE_OPTIONAL,
-            description: self::COMMAND_OPTION_TOPIC_DESCRIPTION,
-        );
-    }
-
-    protected function execute(InputInterface $input, OutputInterface $output): int
-    {
+    public function __invoke(
+        InputInterface $input,
+        OutputInterface $output,
+        #[Option(description: 'Topics to listen to (separated by comma)', name: self::TOPICS_OPTION, shortcut: 't')]
+        ?string $topics = null,
+    ): int {
         // Child processes spawned for multi-topic use --no-interaction; they output
         // plain parseable text. The parent (and single-topic mode) uses the table
         // strategy which streams each message as a formatted row.
@@ -86,12 +78,9 @@ final class ListenCommand extends Command implements SignalableCommandInterface
             ? new TableListenOutputStrategy($output)
             : new PlainListenOutputStrategy($output);
 
-        /** @var string $topicsInput */
-        $topicsInput = $input->getOption('topics');
+        $consumableTopics = $this->extractConsumableTopicsFromString($topics, $outputStrategy);
 
-        $topics = $this->extractConsumableTopicsFromString($topicsInput, $outputStrategy);
-
-        if (0 === ($topicsCount = \count($topics))) {
+        if (0 === ($topicsCount = \count($consumableTopics))) {
             $message = 'This topic is not configured for consumption.';
             $outputStrategy->warning($message);
             $this->logger->warning($message);
@@ -102,7 +91,7 @@ final class ListenCommand extends Command implements SignalableCommandInterface
         if (1 === $topicsCount) {
             try {
                 $this->consumptionOrchestrator->listen(
-                    topic: $topics[0],
+                    topic: $consumableTopics[0],
                     onStartCallable: $outputStrategy->onStart(...),
                     onIdleCallable: $outputStrategy->onIdle(...),
                     onMessageCallable: $outputStrategy->onMessage(...),
@@ -112,8 +101,8 @@ final class ListenCommand extends Command implements SignalableCommandInterface
             } catch (\Throwable $e) {
                 // The exception in the context gives Monolog its class and stack trace
                 $this->logger->error(
-                    \sprintf('Listener of topic "%s" stopped: %s', $topics[0]->getName(), $e->getMessage()),
-                    ['topic' => $topics[0]->getName(), 'exception' => $e],
+                    \sprintf('Listener of topic "%s" stopped: %s', $consumableTopics[0]->getName(), $e->getMessage()),
+                    ['topic' => $consumableTopics[0]->getName(), 'exception' => $e],
                 );
 
                 return Command::FAILURE;
@@ -124,7 +113,7 @@ final class ListenCommand extends Command implements SignalableCommandInterface
         // as table rows, each topic identified by its own color column.
         $tableStrategy = new TableListenOutputStrategy($output);
 
-        return $this->runParallel($topics, $tableStrategy);
+        return $this->runParallel($consumableTopics, $tableStrategy);
     }
 
     /**
@@ -134,14 +123,14 @@ final class ListenCommand extends Command implements SignalableCommandInterface
      */
     private function runParallel(array $topics, TableListenOutputStrategy $strategy): int
     {
-        $baseArgs = [...$this->childCommandPrefix, (string) $this->getName(), '--no-interaction'];
+        $baseArgs = [...$this->childCommandPrefix, self::NAME, '--no-interaction'];
 
         foreach ($topics as $topic) {
             $strategy->onStart($topic); // pre-register color before output starts
 
             $process = new Process([
                 ...$baseArgs,
-                \sprintf('--%s=%s', self::COMMAND_OPTION_TOPIC_NAME, $topic->getConfigKey()->value),
+                \sprintf('--%s=%s', self::TOPICS_OPTION, $topic->getConfigKey()->value),
             ]);
 
             $process->start();

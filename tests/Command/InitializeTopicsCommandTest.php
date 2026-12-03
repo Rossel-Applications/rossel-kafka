@@ -39,13 +39,13 @@ final class InitializeTopicsCommandTest extends TestCase
     #[Test]
     public function commandNameIsCorrect(): void
     {
-        self::assertSame('rossel:kafka:initialize-topics', $this->command->getName());
+        self::assertSame('rossel:kafka:initialize-topics', (new Command(code: $this->command))->getName());
     }
 
     #[Test]
     public function commandDescriptionIsSet(): void
     {
-        self::assertNotEmpty($this->command->getDescription());
+        self::assertNotEmpty((new Command(code: $this->command))->getDescription());
     }
 
     #[Test]
