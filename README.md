@@ -8,7 +8,9 @@ A ready-to-use PHP library for seamless communication with Rossel's Kafka infras
 composer require rossel/rossel-kafka
 ```
 
-Upgrading? Read [UPGRADE-0.5.md](UPGRADE-0.5.md) (from 0.4) and [UPGRADE-0.7.md](UPGRADE-0.7.md) (from 0.6).
+Requires PHP 8.2 and Symfony 7.4 or 8.
+
+Upgrading? Read [UPGRADE-0.5.md](UPGRADE-0.5.md) (from 0.4), [UPGRADE-0.7.md](UPGRADE-0.7.md) (from 0.6), [UPGRADE-1.0.md](UPGRADE-1.0.md) (from 0.7) and [UPGRADE-1.3.md](UPGRADE-1.3.md) (from 1.2).
 
 ## Configuration
 
