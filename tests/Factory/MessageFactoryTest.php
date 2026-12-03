@@ -311,20 +311,14 @@ final class MessageFactoryTest extends TestCase
     }
 
     #[Test]
-    public function invalidMessageTypeThrowsException(): void
+    public function invalidMessageTypeThrowsValueError(): void
     {
-        // MessageType::from() throws BadRequestException (extends RuntimeException).
-        // Catching \Throwable handles both the expected case and environments
-        // where symfony/http-foundation is not fully installed.
-        try {
-            $rdMessage = $this->buildRdKafkaMessage('{}', [
-                MessageHeaders::KEY_MESSAGE_TYPE => 'INVALID_TYPE',
-            ]);
-            $this->factory->createMessageFromRdKafka($rdMessage);
-            $this->fail('Expected an exception for invalid message type.');
-        } catch (\Throwable) {
-            $this->addToAssertionCount(1);
-        }
+        $this->expectException(\ValueError::class);
+
+        $rdMessage = $this->buildRdKafkaMessage('{}', [
+            MessageHeaders::KEY_MESSAGE_TYPE => 'INVALID_TYPE',
+        ]);
+        $this->factory->createMessageFromRdKafka($rdMessage);
     }
 
     // -------------------------------------------------------------------------
