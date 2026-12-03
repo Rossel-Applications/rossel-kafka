@@ -22,3 +22,9 @@ Code that uses them as `Command` objects wraps them first, for instance in a tes
 ### `--topics` requires a value
 
 `rossel:kafka:listen --topics`, without a value, used to listen to every topic. It is now refused. To listen to every topic, leave the option out.
+
+## Behaviour changes
+
+### The listener exits with 0 when it is stopped
+
+On SIGTERM or SIGINT (a redeploy, a scale down, Ctrl+C), `rossel:kafka:listen` now stops its child processes and exits with 0. On Symfony 8.2 it exited with 143 (128 + SIGTERM), so the platform reported each redeploy as a failed exit. Its children used to be killed (SIGKILL) when the parent exited; they now get SIGTERM. The message being processed is still not committed, and is read again on restart. This needs the `pcntl` extension. No action required.

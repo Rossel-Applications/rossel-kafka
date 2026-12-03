@@ -235,6 +235,8 @@ After each message, one `EXEC_SUCCESS` or `EXEC_ERROR` log message is sent to th
 
 Offsets are committed once a message is processed. If the listener stops while processing a message, that message is read again on restart, so consumers must be idempotent.
 
+On SIGTERM or SIGINT (a redeploy, a scale down, Ctrl+C), the listener stops its child processes and exits with code 0, so the platform does not take the stop for a failure. The message being processed is not committed, and is read again on restart. Catching the signal needs the `pcntl` extension: without it, the signal ends the process with the code the system gives it (143 for SIGTERM).
+
 The listener is a long-running process: each message is a unit of work, like a request. After each message, whether it succeeded or failed, the listener calls Symfony's `services_resetter` (registered by FrameworkBundle), which resets the services tagged `kernel.reset`. Autoconfigured services that implement `Symfony\Contracts\Service\ResetInterface` are tagged for you. For example, Doctrine clears its entity managers and reopens a closed one, so a failed message does not leave state behind for the next one. A service that keeps its own state (a cached token, an in-memory list) and does not implement `ResetInterface` keeps it from one message to the next: make it stateless, or implement `ResetInterface`.
 
 ### Fetch topic metadata
