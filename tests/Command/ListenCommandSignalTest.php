@@ -49,7 +49,7 @@ final class ListenCommandSignalTest extends TestCase
 
     private function startWorker(string $topics): Process
     {
-        $worker = new Process(['php', __DIR__.'/../Fixtures/listen_worker.php', '--topics='.$topics]);
+        $worker = new Process(['php', __DIR__.'/../Fixtures/listen_worker.php'], env: ['LISTEN_TOPICS' => $topics]);
         $worker->start();
         $worker->waitUntil(static fn (string $type, string $output): bool => str_contains($output, 'listening'));
 
