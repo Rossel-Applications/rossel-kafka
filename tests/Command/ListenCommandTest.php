@@ -64,13 +64,13 @@ final class ListenCommandTest extends TestCase
     #[Test]
     public function commandNameIsCorrect(): void
     {
-        self::assertSame('rossel:kafka:listen', $this->command->getName());
+        self::assertSame('rossel:kafka:listen', (new Command(code: $this->command))->getName());
     }
 
     #[Test]
     public function commandHasTopicsOption(): void
     {
-        self::assertTrue($this->command->getDefinition()->hasOption('topics'));
+        self::assertTrue((new Command(code: $this->command))->getDefinition()->hasOption('topics'));
     }
 
     #[Test]
